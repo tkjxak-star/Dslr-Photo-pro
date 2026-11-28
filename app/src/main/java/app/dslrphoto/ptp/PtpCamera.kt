@@ -83,6 +83,42 @@ class PtpCamera(private val c: PtpConnection) : Closeable {
         if (!r.ok) throw error("Gagal menghapus (foto terkunci?)", r)
     }
 
+    // ------------------------------------------------------------ Live view (Nikon)
+
+    /** Menyalakan live view dan menunggu kamera siap. */
+    fun startLiveView() {
+        var r = c.transact(Ptp.OP_NIKON_START_LIVE_VIEW)
+        if (r.code == Ptp.RC_OPERATION_NOT_SUPPORTED) {
+            throw PtpException("Kamera ini tidak mendukung live view lewat USB (hanya Nikon)")
+        }
+        // Tunggu kamera selesai mengangkat cermin dan menyalakan sensor.
+        repeat(40) {
+            r = c.transact(Ptp.OP_NIKON_DEVICE_READY)
+            if (r.ok) return
+            Thread.sleep(100)
+        }
+        throw error("Live view tidak siap", r)
+    }
+
+    fun endLiveView() {
+        c.transact(Ptp.OP_NIKON_END_LIVE_VIEW)
+    }
+
+    /** Satu frame JPEG live view, atau null bila kamera belum siap (coba lagi). */
+    fun liveViewFrame(): ByteArray? {
+        val out = ByteArrayOutputStream()
+        val r = c.transact(Ptp.OP_NIKON_GET_LIVE_VIEW_IMG) { b, o, n -> out.write(b, o, n) }
+        if (r.code == Ptp.RC_DEVICE_BUSY) return null
+        if (!r.ok) throw error("Live view gagal", r)
+        val b = out.toByteArray()
+        // Header sebelum JPEG berbeda tiap model Nikon, jadi cari penanda awal JPEG (FF D8).
+        val limit = minOf(b.size - 1, 1024)
+        for (i in 0 until limit) {
+            if (b[i] == 0xFF.toByte() && b[i + 1] == 0xD8.toByte()) return b.copyOfRange(i, b.size)
+        }
+        return null
+    }
+
     fun capture() {
         val r = c.transact(Ptp.OP_INITIATE_CAPTURE, intArrayOf(0, 0))
         if (r.code == Ptp.RC_OPERATION_NOT_SUPPORTED) {

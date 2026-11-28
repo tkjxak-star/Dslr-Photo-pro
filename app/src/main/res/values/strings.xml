@@ -9,6 +9,11 @@
     <string name="connecting">Menghubungkan…</string>
     <string name="loading">Membaca daftar foto…</string>
     <string name="disconnected">Kamera terputus.</string>
+    <string name="live_view">Live view</string>
+    <string name="live_close">Tutup</string>
+    <string name="live_starting">Menyalakan live view…</string>
+    <string name="live_info">Live view · %1$d fps</string>
+    <string name="live_failed">Live view berhenti: %1$s</string>
     <string name="not_connected">Kamera belum terhubung.</string>
     <string name="error_generic">Terjadi kesalahan.</string>
     <string name="no_preview">Pratinjau tidak tersedia.</string>

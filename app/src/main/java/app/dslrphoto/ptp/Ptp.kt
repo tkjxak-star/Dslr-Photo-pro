@@ -15,8 +15,15 @@ object Ptp {
     const val OP_DELETE_OBJECT = 0x100B
     const val OP_INITIATE_CAPTURE = 0x100E
 
+    // Perintah khusus Nikon (live view)
+    const val OP_NIKON_START_LIVE_VIEW = 0x9201
+    const val OP_NIKON_END_LIVE_VIEW = 0x9202
+    const val OP_NIKON_GET_LIVE_VIEW_IMG = 0x9203
+    const val OP_NIKON_DEVICE_READY = 0x90C8
+
     const val RC_OK = 0x2001
     const val RC_OPERATION_NOT_SUPPORTED = 0x2005
+    const val RC_DEVICE_BUSY = 0x2019
     const val RC_SESSION_ALREADY_OPEN = 0x201E
 
     const val FORMAT_ASSOCIATION = 0x3001

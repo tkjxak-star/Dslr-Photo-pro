@@ -10,6 +10,10 @@
         android:title="@string/capture"
         app:showAsAction="ifRoom" />
     <item
+        android:id="@+id/action_live_view"
+        android:title="@string/live_view"
+        app:showAsAction="ifRoom" />
+    <item
         android:id="@+id/action_select_jpg"
         android:title="@string/select_all_jpg"
         app:showAsAction="never" />

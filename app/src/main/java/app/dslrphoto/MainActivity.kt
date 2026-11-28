@@ -11,6 +11,7 @@ import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.os.Build
+import android.os.SystemClock
 import android.util.LruCache
 import android.view.ActionMode
 import android.view.Menu
@@ -18,6 +19,7 @@ import android.view.MenuItem
 import android.view.View
 import android.widget.ImageView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -28,8 +30,11 @@ import app.dslrphoto.ptp.PhotoItem
 import app.dslrphoto.ptp.PhotoType
 import app.dslrphoto.ptp.PtpCamera
 import app.dslrphoto.ptp.PtpConnection
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -47,6 +52,10 @@ class MainActivity : AppCompatActivity() {
 
     private var camera: PtpCamera? = null
     private var connecting = false
+    private var liveJob: Job? = null
+    private val liveBack = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() = stopLiveView()
+    }
     private var photos: List<PhotoItem> = emptyList()
     private var actionMode: ActionMode? = null
 
@@ -81,6 +90,10 @@ class MainActivity : AppCompatActivity() {
         binding.recycler.layoutManager = GridLayoutManager(this, 3)
         binding.recycler.adapter = adapter
         binding.connectButton.setOnClickListener { findCamera()?.let(::requestAccess) ?: toast(getString(R.string.no_camera)) }
+
+        binding.liveClose.setOnClickListener { stopLiveView() }
+        binding.liveShoot.setOnClickListener { capture() }
+        onBackPressedDispatcher.addCallback(this, liveBack)
 
         val filter = IntentFilter().apply {
             addAction(ACTION_USB_PERMISSION)
@@ -158,6 +171,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun disconnect() {
+        closeLiveOverlay(endOnCamera = false)
         actionMode?.finish()
         camera?.let { c -> lifecycleScope.launch(Dispatchers.IO) { runCatching { c.close() } } }
         camera = null
@@ -388,6 +402,82 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // ---------------------------------------------------------------- Live view (Nikon)
+
+    private fun startLiveView() {
+        val cam = camera ?: return toast(getString(R.string.not_connected))
+        if (liveJob != null) return
+        actionMode?.finish()
+        binding.liveOverlay.visibility = View.VISIBLE
+        liveBack.isEnabled = true
+
+        liveJob = lifecycleScope.launch {
+            setBusy(true, getString(R.string.live_starting))
+            val started = runCatching { withContext(Dispatchers.IO) { lock.withLock { cam.startLiveView() } } }
+            setBusy(false)
+            val startError = started.exceptionOrNull()
+            if (startError != null) {
+                if (startError is CancellationException) throw startError
+                toast(startError.message ?: getString(R.string.error_generic))
+                closeLiveOverlay(endOnCamera = true)
+                return@launch
+            }
+
+            var frames = 0
+            var failures = 0
+            var windowStart = SystemClock.elapsedRealtime()
+            while (isActive) {
+                val result = runCatching {
+                    withContext(Dispatchers.IO) {
+                        lock.withLock { cam.liveViewFrame() }
+                            ?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+                    }
+                }
+                val frameError = result.exceptionOrNull()
+                if (frameError != null) {
+                    if (frameError is CancellationException) throw frameError
+                    if (++failures >= 15) {
+                        toast(getString(R.string.live_failed, frameError.message ?: ""))
+                        closeLiveOverlay(endOnCamera = true)
+                        return@launch
+                    }
+                    delay(100)
+                    continue
+                }
+                failures = 0
+                val bmp = result.getOrNull()
+                if (bmp == null) {
+                    delay(80) // kamera belum punya frame baru
+                    continue
+                }
+                binding.liveImage.setImageBitmap(bmp)
+                frames++
+                val now = SystemClock.elapsedRealtime()
+                if (now - windowStart >= 1000) {
+                    binding.liveInfo.text = getString(R.string.live_info, frames)
+                    frames = 0
+                    windowStart = now
+                }
+            }
+        }
+    }
+
+    private fun stopLiveView() = closeLiveOverlay(endOnCamera = true)
+
+    private fun closeLiveOverlay(endOnCamera: Boolean) {
+        val job = liveJob ?: return
+        liveJob = null
+        job.cancel()
+        binding.liveOverlay.visibility = View.GONE
+        binding.liveImage.setImageDrawable(null)
+        liveBack.isEnabled = false
+        setBusy(false)
+        val cam = camera
+        if (endOnCamera && cam != null) {
+            lifecycleScope.launch(Dispatchers.IO) { lock.withLock { runCatching { cam.endLiveView() } } }
+        }
+    }
+
     // ---------------------------------------------------------------- Menu utama & UI
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
@@ -400,6 +490,7 @@ class MainActivity : AppCompatActivity() {
         R.id.action_select_jpg -> { selectAllOfType(PhotoType.JPG); true }
         R.id.action_select_raw -> { selectAllOfType(PhotoType.RAW); true }
         R.id.action_capture -> { capture(); true }
+        R.id.action_live_view -> { startLiveView(); true }
         R.id.action_refresh -> { refresh(); true }
         else -> super.onOptionsItemSelected(item)
     }
