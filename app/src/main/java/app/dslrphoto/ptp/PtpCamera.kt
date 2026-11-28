@@ -7,7 +7,25 @@ import java.io.OutputStream
 /** Operasi tingkat tinggi di atas [PtpConnection]. */
 class PtpCamera(private val c: PtpConnection) : Closeable {
 
+    /** Info kamera (model + daftar perintah yang didukung); null bila gagal dibaca. */
+    var info: DeviceInfo? = null
+        private set
+
+    /** Bila daftar perintah tidak diketahui, anggap didukung dan biarkan kamera menjawab. */
+    fun supports(op: Int): Boolean = info?.operations?.contains(op) ?: true
+
+    private fun readDeviceInfo() {
+        val data = ByteArrayOutputStream()
+        val r = c.transact(Ptp.OP_GET_DEVICE_INFO) { b, o, n -> data.write(b, o, n) }
+        if (r.ok) info = runCatching { PtpParsers.parseDeviceInfo(data.toByteArray()) }.getOrNull()
+    }
+
     fun openSession() {
+        openSessionInternal()
+        readDeviceInfo()
+    }
+
+    private fun openSessionInternal() {
         var r = c.transact(Ptp.OP_OPEN_SESSION, intArrayOf(1))
         if (r.code == Ptp.RC_SESSION_ALREADY_OPEN) {
             // Sesi lama masih menggantung (mis. sambungan sebelumnya): tutup lalu buka bersih.
@@ -93,17 +111,68 @@ class PtpCamera(private val c: PtpConnection) : Closeable {
 
     /** Menyalakan live view dan menunggu kamera siap. */
     fun startLiveView() {
-        var r = c.transact(Ptp.OP_NIKON_START_LIVE_VIEW)
-        if (r.code == Ptp.RC_OPERATION_NOT_SUPPORTED) {
-            throw PtpException("Kamera ini tidak mendukung live view lewat USB (hanya Nikon)")
+        if (!supports(Ptp.OP_NIKON_START_LIVE_VIEW) || !supports(Ptp.OP_NIKON_GET_LIVE_VIEW_IMG)) {
+            throw PtpException("Kamera ini tidak mendukung live view lewat USB (perintah 0x9201/0x9203 tidak ada)")
         }
-        // Tunggu kamera selesai mengangkat cermin dan menyalakan sensor.
+        var start = c.transact(Ptp.OP_NIKON_START_LIVE_VIEW)
+        var tries = 0
+        while (start.code == Ptp.RC_DEVICE_BUSY && tries++ < 20) {
+            Thread.sleep(100)
+            start = c.transact(Ptp.OP_NIKON_START_LIVE_VIEW)
+        }
+        if (start.code == Ptp.RC_OPERATION_NOT_SUPPORTED) {
+            throw PtpException("Kamera ini tidak mendukung live view lewat USB")
+        }
+
+        // Kamera lama (mis. D3100) mungkin tidak punya perintah "siap" (0x90C8): cukup beri jeda.
+        if (!supports(Ptp.OP_NIKON_DEVICE_READY)) {
+            Thread.sleep(1000)
+            return
+        }
+        var ready = PtpResponse(-1, IntArray(0))
         repeat(40) {
-            r = c.transact(Ptp.OP_NIKON_DEVICE_READY)
-            if (r.ok) return
+            ready = c.transact(Ptp.OP_NIKON_DEVICE_READY)
+            if (ready.ok) return
+            if (ready.code == Ptp.RC_OPERATION_NOT_SUPPORTED) {
+                Thread.sleep(1000)
+                return
+            }
             Thread.sleep(100)
         }
-        throw error("Live view tidak siap", r)
+        throw PtpException(
+            "Live view tidak siap (mulai: 0x${start.code.toString(16)}, siap: 0x${ready.code.toString(16)})" +
+                prohibitHint(),
+        )
+    }
+
+    /** Nikon menyimpan alasan live view ditolak di properti 0xD1A4 (bitmask). */
+    private fun prohibitHint(): String {
+        val data = ByteArrayOutputStream()
+        val r = runCatching {
+            c.transact(Ptp.OP_GET_DEVICE_PROP_VALUE, intArrayOf(Ptp.PROP_NIKON_LIVE_VIEW_PROHIBIT)) { b, o, n ->
+                data.write(b, o, n)
+            }
+        }.getOrNull()
+        if (r == null || !r.ok || data.size() == 0) return ""
+        return " · syarat live view: 0x${(data.toByteArray()[0].toInt() and 0xFF).toString(16)}"
+    }
+
+    /** Ringkasan kemampuan kamera untuk layar "Info kamera". */
+    fun describe(): String {
+        val i = info ?: return "Info kamera tidak bisa dibaca."
+        fun mark(op: Int) = if (op in i.operations) "ada" else "tidak ada"
+        return buildString {
+            appendLine("${i.manufacturer} ${i.model}".trim())
+            appendLine()
+            appendLine("Live view mulai (0x9201): ${mark(Ptp.OP_NIKON_START_LIVE_VIEW)}")
+            appendLine("Live view gambar (0x9203): ${mark(Ptp.OP_NIKON_GET_LIVE_VIEW_IMG)}")
+            appendLine("Live view selesai (0x9202): ${mark(Ptp.OP_NIKON_END_LIVE_VIEW)}")
+            appendLine("Kamera siap (0x90C8): ${mark(Ptp.OP_NIKON_DEVICE_READY)}")
+            appendLine("Jepret standar (0x100E): ${mark(Ptp.OP_INITIATE_CAPTURE)}")
+            appendLine("Jepret Nikon (0x90C0): ${mark(Ptp.OP_NIKON_INITIATE_CAPTURE_SDRAM)}")
+            appendLine()
+            append("Perintah: " + i.operations.sorted().joinToString(" ") { it.toString(16) })
+        }
     }
 
     fun endLiveView() {

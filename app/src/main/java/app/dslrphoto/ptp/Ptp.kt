@@ -5,6 +5,10 @@ object Ptp {
     const val TYPE_DATA = 2
     const val TYPE_RESPONSE = 3
 
+    const val OP_GET_DEVICE_INFO = 0x1001
+    const val OP_GET_DEVICE_PROP_VALUE = 0x1015
+    const val OP_NIKON_INITIATE_CAPTURE_SDRAM = 0x90C0
+    const val PROP_NIKON_LIVE_VIEW_PROHIBIT = 0xD1A4
     const val OP_OPEN_SESSION = 0x1002
     const val OP_CLOSE_SESSION = 0x1003
     const val OP_GET_STORAGE_IDS = 0x1004
@@ -30,6 +34,13 @@ object Ptp {
 }
 
 class PtpException(message: String) : Exception(message)
+
+data class DeviceInfo(
+    val manufacturer: String,
+    val model: String,
+    val operations: Set<Int>,
+    val properties: Set<Int>,
+)
 
 class PtpResponse(val code: Int, val params: IntArray) {
     val ok: Boolean get() = code == Ptp.RC_OK

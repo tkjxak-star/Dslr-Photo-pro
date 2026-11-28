@@ -36,6 +36,31 @@ object PtpParsers {
         return PhotoItem(handle, name, size, formatDate(captured), format)
     }
 
+    /** Array u16 PTP: u32 jumlah, lalu elemen u16. @return (isi, offset berikutnya) */
+    fun parseU16Array(b: ByteArray, off: Int): Pair<IntArray, Int> {
+        if (off < 0 || off + 4 > b.size) return IntArray(0) to b.size
+        val declared = u32(b, off)
+        val avail = ((b.size - off - 4) / 2).toLong()
+        val count = minOf(declared, avail).toInt()
+        val next = minOf(off.toLong() + 4 + declared * 2, b.size.toLong()).toInt()
+        return IntArray(count) { u16(b, off + 4 + it * 2) } to next
+    }
+
+    /** Dataset DeviceInfo (operasi 0x1001). */
+    fun parseDeviceInfo(b: ByteArray): DeviceInfo {
+        if (b.size < 12) throw PtpException("DeviceInfo terlalu pendek")
+        var o = 8 // StandardVersion(2) + VendorExtensionID(4) + VendorExtensionVersion(2)
+        o = parseString(b, o).second + 2 // VendorExtensionDesc + FunctionalMode(2)
+        val (ops, o2) = parseU16Array(b, o)
+        val (_, o3) = parseU16Array(b, o2) // EventsSupported
+        val (props, o4) = parseU16Array(b, o3)
+        val (_, o5) = parseU16Array(b, o4) // CaptureFormats
+        val (_, o6) = parseU16Array(b, o5) // ImageFormats
+        val (manufacturer, o7) = parseString(b, o6)
+        val (model, _) = parseString(b, o7)
+        return DeviceInfo(manufacturer, model, ops.toSet(), props.toSet())
+    }
+
     /** "20240131T120000" -> "2024-01-31 12:00" */
     fun formatDate(raw: String): String =
         if (raw.length >= 13 && raw[8] == 'T') {

@@ -480,6 +480,15 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun showCameraInfo() {
+        val cam = camera ?: return toast(getString(R.string.not_connected))
+        AlertDialog.Builder(this)
+            .setTitle(R.string.camera_info)
+            .setMessage(cam.describe())
+            .setPositiveButton(R.string.close, null)
+            .show()
+    }
+
     private fun stopLiveView() = closeLiveOverlay(endOnCamera = true)
 
     private fun closeLiveOverlay(endOnCamera: Boolean) {
@@ -509,6 +518,7 @@ class MainActivity : AppCompatActivity() {
         R.id.action_select_raw -> { selectAllOfType(PhotoType.RAW); true }
         R.id.action_capture -> { capture(); true }
         R.id.action_live_view -> { startLiveView(); true }
+        R.id.action_info -> { showCameraInfo(); true }
         R.id.action_refresh -> { refresh(); true }
         else -> super.onOptionsItemSelected(item)
     }
