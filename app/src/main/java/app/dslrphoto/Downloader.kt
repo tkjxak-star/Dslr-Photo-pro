@@ -9,7 +9,8 @@ import app.dslrphoto.ptp.PtpException
 
 /** Menyimpan file dari kamera ke Pictures/DslrPhoto (JPG/PNG/HEIC) atau Download/DslrPhoto (RAW dll). */
 object Downloader {
-    fun save(context: Context, camera: PtpCamera, item: PhotoItem) {
+    /** @return jumlah byte yang disimpan. */
+    fun save(context: Context, camera: PtpCamera, item: PhotoItem): Long {
         val isImage = item.extension in setOf("jpg", "jpeg", "png", "heic")
         val collection = if (isImage) {
             MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
@@ -28,9 +29,10 @@ object Downloader {
         val resolver = context.contentResolver
         val uri = resolver.insert(collection, values) ?: throw PtpException("Tidak bisa membuat file")
         try {
-            resolver.openOutputStream(uri)?.use { camera.download(item.handle, it) }
+            val bytes = resolver.openOutputStream(uri)?.use { camera.download(item.handle, it) }
                 ?: throw PtpException("Tidak bisa menulis file")
             resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            return bytes
         } catch (e: Exception) {
             resolver.delete(uri, null, null)
             throw e

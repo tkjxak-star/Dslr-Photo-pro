@@ -350,15 +350,21 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             var ok = 0
             var fail = 0
+            var totalBytes = 0L
+            val start = SystemClock.elapsedRealtime()
             for ((i, item) in items.withIndex()) {
-                setBusy(true, getString(R.string.downloading_progress, i + 1, items.size))
+                val secs = (SystemClock.elapsedRealtime() - start) / 1000.0
+                val speed = if (secs > 1) totalBytes / 1_048_576.0 / secs else 0.0
+                setBusy(true, getString(R.string.downloading_progress, i + 1, items.size, speed))
                 val r = runCatching {
                     withContext(Dispatchers.IO) { lock.withLock { Downloader.save(this@MainActivity, cam, item) } }
                 }
+                r.onSuccess { totalBytes += it }
                 if (r.isSuccess) ok++ else fail++
             }
             setBusy(false)
-            toast(getString(R.string.download_done, ok, fail))
+            val secs = maxOf((SystemClock.elapsedRealtime() - start) / 1000.0, 0.001)
+            toast(getString(R.string.download_done, ok, fail, totalBytes / 1_048_576.0 / secs))
             actionMode?.finish()
         }
     }

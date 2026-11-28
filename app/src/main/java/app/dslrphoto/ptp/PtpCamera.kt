@@ -70,9 +70,15 @@ class PtpCamera(private val c: PtpConnection) : Closeable {
         return if (r.ok && out.size() > 0) out.toByteArray() else null
     }
 
-    fun download(handle: Int, out: OutputStream) {
-        val r = c.transact(Ptp.OP_GET_OBJECT, intArrayOf(handle)) { b, o, n -> out.write(b, o, n) }
+    /** @return jumlah byte yang diterima. */
+    fun download(handle: Int, out: OutputStream): Long {
+        var total = 0L
+        val r = c.transact(Ptp.OP_GET_OBJECT, intArrayOf(handle)) { b, o, n ->
+            out.write(b, o, n)
+            total += n
+        }
         if (!r.ok) throw error("Gagal mengunduh", r)
+        return total
     }
 
     fun downloadBytes(handle: Int): ByteArray =

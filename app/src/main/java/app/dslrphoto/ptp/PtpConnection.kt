@@ -19,6 +19,7 @@ class PtpConnection private constructor(
 ) : Closeable {
 
     private val buf = ByteArray(BUF_SIZE)
+    private var readLen = BUF_SIZE
     private var pos = 0
     private var lim = 0
     private var txId = 0
@@ -94,11 +95,16 @@ class PtpConnection private constructor(
     private fun fill() {
         var empty = 0
         while (true) {
-            val n = conn.bulkTransfer(epIn, buf, buf.size, TIMEOUT_MS)
+            val n = conn.bulkTransfer(epIn, buf, readLen, TIMEOUT_MS)
             if (n > 0) {
                 pos = 0
                 lim = n
                 return
+            }
+            if (n < 0 && readLen > SAFE_READ) {
+                // Perangkat menolak blok besar: turun ke 16 KB lalu coba lagi.
+                readLen = SAFE_READ
+                continue
             }
             if (n < 0 || ++empty > 3) throw PtpException("Gagal membaca data USB")
         }
@@ -110,7 +116,9 @@ class PtpConnection private constructor(
     }
 
     companion object {
-        private const val BUF_SIZE = 64 * 1024
+        // Blok baca besar (kelipatan 512) mengurangi jeda antar transfer USB, jadi unduhan lebih cepat.
+        private const val BUF_SIZE = 512 * 1024
+        private const val SAFE_READ = 16 * 1024
         private const val TIMEOUT_MS = 15_000
 
         fun findInterface(device: UsbDevice): UsbInterface? {
