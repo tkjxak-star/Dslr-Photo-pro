@@ -46,6 +46,7 @@ class MainActivity : AppCompatActivity() {
     private val thumbCache = LruCache<Int, Bitmap>(120)
 
     private var camera: PtpCamera? = null
+    private var connecting = false
     private var photos: List<PhotoItem> = emptyList()
     private var actionMode: ActionMode? = null
 
@@ -131,7 +132,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun connect(device: UsbDevice) {
-        if (camera != null) return
+        if (camera != null || connecting) return
+        connecting = true
         lifecycleScope.launch {
             setBusy(true, getString(R.string.connecting))
             runCatching {
@@ -149,6 +151,7 @@ class MainActivity : AppCompatActivity() {
                 camera = cam
                 showPhotos(list)
             }.onFailure { toast(it.message ?: getString(R.string.error_generic)) }
+            connecting = false
             setBusy(false)
             updateEmpty()
         }

@@ -8,18 +8,51 @@ import java.io.OutputStream
 class PtpCamera(private val c: PtpConnection) : Closeable {
 
     fun openSession() {
-        val r = c.transact(Ptp.OP_OPEN_SESSION, intArrayOf(1))
+        var r = c.transact(Ptp.OP_OPEN_SESSION, intArrayOf(1))
+        if (r.code == Ptp.RC_SESSION_ALREADY_OPEN) {
+            // Sesi lama masih menggantung (mis. sambungan sebelumnya): tutup lalu buka bersih.
+            runCatching { c.transact(Ptp.OP_CLOSE_SESSION) }
+            r = c.transact(Ptp.OP_OPEN_SESSION, intArrayOf(1))
+        }
         if (!r.ok && r.code != Ptp.RC_SESSION_ALREADY_OPEN) throw error("Gagal membuka sesi", r)
     }
 
-    fun listPhotos(): List<PhotoItem> {
+    private fun storageIds(): IntArray {
         val data = ByteArrayOutputStream()
-        // 0xFFFFFFFF = semua storage, format 0 = semua, parent 0 = semua
-        val r = c.transact(Ptp.OP_GET_OBJECT_HANDLES, intArrayOf(-1, 0, 0)) { b, o, n -> data.write(b, o, n) }
-        if (!r.ok) throw error("Gagal membaca daftar foto", r)
+        val r = c.transact(Ptp.OP_GET_STORAGE_IDS) { b, o, n -> data.write(b, o, n) }
+        return if (r.ok) PtpParsers.parseU32Array(data.toByteArray()) else IntArray(0)
+    }
 
+    /** Daftar handle objek; coba per storage, lalu "semua storage" sebagai cadangan. */
+    private fun objectHandles(): IntArray {
+        val handles = LinkedHashSet<Int>()
+        var lastFailure: PtpResponse? = null
+        var anyOk = false
+        val targets = storageIds().toList().ifEmpty { listOf(-1) }
+        for (storage in targets) {
+            val data = ByteArrayOutputStream()
+            // format 0 = semua jenis, parent 0 = semua objek
+            val r = c.transact(Ptp.OP_GET_OBJECT_HANDLES, intArrayOf(storage, 0, 0)) { b, o, n -> data.write(b, o, n) }
+            if (r.ok) {
+                anyOk = true
+                PtpParsers.parseU32Array(data.toByteArray()).forEach { handles += it }
+            } else lastFailure = r
+        }
+        if (!anyOk && targets != listOf(-1)) {
+            val data = ByteArrayOutputStream()
+            val r = c.transact(Ptp.OP_GET_OBJECT_HANDLES, intArrayOf(-1, 0, 0)) { b, o, n -> data.write(b, o, n) }
+            if (r.ok) {
+                anyOk = true
+                PtpParsers.parseU32Array(data.toByteArray()).forEach { handles += it }
+            } else lastFailure = r
+        }
+        if (!anyOk) throw error("Gagal membaca daftar foto", lastFailure ?: PtpResponse(-1, IntArray(0)))
+        return handles.toIntArray()
+    }
+
+    fun listPhotos(): List<PhotoItem> {
         val result = ArrayList<PhotoItem>()
-        for (h in PtpParsers.parseU32Array(data.toByteArray())) {
+        for (h in objectHandles()) {
             val info = ByteArrayOutputStream()
             val ri = c.transact(Ptp.OP_GET_OBJECT_INFO, intArrayOf(h)) { b, o, n -> info.write(b, o, n) }
             if (!ri.ok) continue
