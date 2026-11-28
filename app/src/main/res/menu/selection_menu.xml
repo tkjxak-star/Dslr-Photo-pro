@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:id="@+id/action_select_all"
+        android:showAsAction="ifRoom|withText"
+        android:title="@string/select_all" />
+    <item
+        android:id="@+id/action_download"
+        android:showAsAction="ifRoom"
+        android:title="@string/download" />
+    <item
+        android:id="@+id/action_delete"
+        android:showAsAction="never"
+        android:title="@string/delete" />
+    <item
+        android:id="@+id/action_select_jpg"
+        android:showAsAction="never"
+        android:title="@string/select_all_jpg" />
+    <item
+        android:id="@+id/action_select_raw"
+        android:showAsAction="never"
+        android:title="@string/select_all_raw" />
+</menu>

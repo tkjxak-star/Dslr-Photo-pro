@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Dslr photo</string>
+    <string name="connect">Hubungkan kamera</string>
+    <string name="connect_hint">Sambungkan DSLR lewat kabel USB (OTG), lalu ketuk tombol di bawah.</string>
+    <string name="no_photos">Tidak ada foto di kamera.</string>
+    <string name="no_camera">Kamera USB tidak ditemukan.</string>
+    <string name="permission_denied">Izin USB ditolak.</string>
+    <string name="connecting">Menghubungkan…</string>
+    <string name="loading">Membaca daftar foto…</string>
+    <string name="disconnected">Kamera terputus.</string>
+    <string name="not_connected">Kamera belum terhubung.</string>
+    <string name="error_generic">Terjadi kesalahan.</string>
+    <string name="no_preview">Pratinjau tidak tersedia.</string>
+    <string name="close">Tutup</string>
+    <string name="cancel">Batal</string>
+
+    <string name="select_all">Pilih semua</string>
+    <string name="deselect_all">Batal pilih semua</string>
+    <string name="select_all_jpg">Pilih semua JPG</string>
+    <string name="select_all_raw">Pilih semua RAW</string>
+    <string name="no_jpg">Tidak ada foto JPG.</string>
+    <string name="no_raw">Tidak ada foto RAW.</string>
+    <string name="n_selected">%1$d dipilih</string>
+    <string name="selected_breakdown">%1$d JPG · %2$d RAW</string>
+
+    <string name="download">Unduh</string>
+    <string name="delete">Hapus</string>
+    <string name="refresh">Segarkan</string>
+    <string name="capture">Jepret</string>
+    <string name="capturing">Memotret…</string>
+    <string name="downloading_progress">Mengunduh %1$d/%2$d</string>
+    <string name="deleting_progress">Menghapus %1$d/%2$d</string>
+    <string name="download_done">Selesai: %1$d berhasil, %2$d gagal.</string>
+    <string name="delete_done">Dihapus: %1$d, gagal: %2$d.</string>
+    <string name="delete_confirm">Hapus %1$d file dari kartu memori kamera? Tindakan ini tidak bisa dibatalkan.</string>
+</resources>

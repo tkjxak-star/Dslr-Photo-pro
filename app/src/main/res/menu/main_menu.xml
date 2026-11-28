@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+    <item
+        android:id="@+id/action_select_all"
+        android:title="@string/select_all"
+        app:showAsAction="ifRoom|withText" />
+    <item
+        android:id="@+id/action_capture"
+        android:title="@string/capture"
+        app:showAsAction="ifRoom" />
+    <item
+        android:id="@+id/action_select_jpg"
+        android:title="@string/select_all_jpg"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/action_select_raw"
+        android:title="@string/select_all_raw"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/action_refresh"
+        android:title="@string/refresh"
+        app:showAsAction="never" />
+</menu>
