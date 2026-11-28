@@ -351,20 +351,32 @@ class MainActivity : AppCompatActivity() {
             var ok = 0
             var fail = 0
             var totalBytes = 0L
+            val errors = ArrayList<String>()
             val start = SystemClock.elapsedRealtime()
             for ((i, item) in items.withIndex()) {
                 val secs = (SystemClock.elapsedRealtime() - start) / 1000.0
                 val speed = if (secs > 1) totalBytes / 1_048_576.0 / secs else 0.0
-                setBusy(true, getString(R.string.downloading_progress, i + 1, items.size, speed))
+                setBusy(true, getString(R.string.downloading_progress, i + 1, items.size, speed, ok, fail))
                 val r = runCatching {
                     withContext(Dispatchers.IO) { lock.withLock { Downloader.save(this@MainActivity, cam, item) } }
                 }
+                r.exceptionOrNull()?.let { if (it is CancellationException) throw it }
                 r.onSuccess { totalBytes += it }
+                r.onFailure { errors += "${item.name} — ${it.message ?: it.javaClass.simpleName}" }
                 if (r.isSuccess) ok++ else fail++
             }
             setBusy(false)
             val secs = maxOf((SystemClock.elapsedRealtime() - start) / 1000.0, 0.001)
             toast(getString(R.string.download_done, ok, fail, totalBytes / 1_048_576.0 / secs))
+            if (errors.isNotEmpty()) {
+                val shown = errors.take(10).joinToString("\n")
+                val more = if (errors.size > 10) "\n… +${errors.size - 10}" else ""
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle(getString(R.string.download_failed_title, errors.size))
+                    .setMessage(shown + more)
+                    .setPositiveButton(R.string.close, null)
+                    .show()
+            }
             actionMode?.finish()
         }
     }

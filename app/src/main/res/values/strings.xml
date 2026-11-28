@@ -34,7 +34,8 @@
     <string name="refresh">Segarkan</string>
     <string name="capture">Jepret</string>
     <string name="capturing">Memotret…</string>
-    <string name="downloading_progress">Mengunduh %1$d/%2$d · %3$.1f MB/dtk</string>
+    <string name="downloading_progress">Mengunduh %1$d/%2$d · berhasil %4$d · gagal %5$d · %3$.1f MB/dtk</string>
+    <string name="download_failed_title">%1$d file gagal diunduh</string>
     <string name="deleting_progress">Menghapus %1$d/%2$d</string>
     <string name="download_done">Selesai: %1$d berhasil, %2$d gagal · rata-rata %3$.1f MB/dtk</string>
     <string name="delete_done">Dihapus: %1$d, gagal: %2$d.</string>
