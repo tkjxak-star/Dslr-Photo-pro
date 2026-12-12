@@ -101,7 +101,10 @@ class MainActivity : AppCompatActivity() {
         )
         binding.recycler.layoutManager = GridLayoutManager(this, 3)
         binding.recycler.adapter = adapter
-        binding.connectButton.setOnClickListener { findCamera()?.let(::requestAccess) ?: toast(getString(R.string.no_camera)) }
+        binding.connectButton.setOnClickListener {
+            val device = findCamera()
+            if (device != null) requestAccess(device) else showNoCameraHelp()
+        }
 
         binding.liveClose.setOnClickListener { stopLiveView() }
         binding.liveShoot.setOnClickListener { capture() }
@@ -140,8 +143,31 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun findCamera(): UsbDevice? = usb.deviceList.values.firstOrNull { d ->
-        (0 until d.interfaceCount).any { d.getInterface(it).interfaceClass == UsbConstants.USB_CLASS_STILL_IMAGE }
+    /** Kamera PTP (kelas 6) lebih dulu; bila tidak ada, perangkat lain yang punya endpoint bulk in/out. */
+    private fun findCamera(): UsbDevice? {
+        val devices = usb.deviceList.values
+        return devices.firstOrNull { d ->
+            (0 until d.interfaceCount).any { d.getInterface(it).interfaceClass == UsbConstants.USB_CLASS_STILL_IMAGE }
+        } ?: devices.firstOrNull { PtpConnection.findInterface(it) != null }
+    }
+
+    /** Menampilkan perangkat USB yang terlihat HP, supaya jelas masalahnya di kabel/OTG atau di aplikasi. */
+    private fun showNoCameraHelp() {
+        val devices = usb.deviceList.values
+        val list = if (devices.isEmpty()) {
+            getString(R.string.usb_none)
+        } else {
+            devices.joinToString("\n") { d ->
+                val classes = (0 until d.interfaceCount).joinToString(",") { d.getInterface(it).interfaceClass.toString() }
+                val id = String.format("%04x:%04x", d.vendorId, d.productId)
+                "• ${d.productName ?: d.deviceName} ($id) kelas $classes"
+            }
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.no_camera)
+            .setMessage(getString(R.string.no_camera_help, list))
+            .setPositiveButton(R.string.close, null)
+            .show()
     }
 
     private fun requestAccess(device: UsbDevice) {

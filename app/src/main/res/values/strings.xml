@@ -5,6 +5,8 @@
     <string name="connect_hint">Sambungkan DSLR lewat kabel USB (OTG), lalu ketuk tombol di bawah.</string>
     <string name="no_photos">Tidak ada foto di kamera.</string>
     <string name="no_camera">Kamera USB tidak ditemukan.</string>
+    <string name="usb_none">Tidak ada perangkat USB yang terlihat oleh HP.</string>
+    <string name="no_camera_help">Perangkat USB yang terlihat HP:\n%1$s\n\nPeriksa:\n• Aktifkan OTG di pengaturan HP (Xiaomi/Redmi: Pengaturan → Pengaturan tambahan → Koneksi OTG).\n• Nyalakan kamera lebih dulu, lalu colok kabel.\n• Pakai kabel data (bukan kabel khusus isi daya) dan adaptor OTG yang baik.\n• Kamera tidak boleh dalam mode tidur: sentuh tombol rana setengah.\n• Cabut lalu colok ulang kabel, lalu ketuk Hubungkan kamera lagi.</string>
     <string name="permission_denied">Izin USB ditolak.</string>
     <string name="connecting">Menghubungkan…</string>
     <string name="loading">Membaca daftar foto…</string>
