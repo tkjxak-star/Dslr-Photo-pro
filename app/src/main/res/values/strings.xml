@@ -10,6 +10,8 @@
     <string name="loading">Membaca daftar foto…</string>
     <string name="disconnected">Kamera terputus.</string>
     <string name="camera_info">Info kamera</string>
+    <string name="preview_prev">‹</string>
+    <string name="preview_next">›</string>
     <string name="live_view">Live view</string>
     <string name="live_close">Tutup</string>
     <string name="live_starting">Menyalakan live view…</string>

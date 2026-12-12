@@ -88,6 +88,14 @@ class PtpCamera(private val c: PtpConnection) : Closeable {
         return if (r.ok && out.size() > 0) out.toByteArray() else null
     }
 
+    /** Sebagian awal file (untuk membaca EXIF tanpa mengunduh seluruh file). */
+    fun getPartial(handle: Int, offset: Int, max: Int): ByteArray? {
+        if (!supports(Ptp.OP_GET_PARTIAL_OBJECT)) return null
+        val out = ByteArrayOutputStream()
+        val r = c.transact(Ptp.OP_GET_PARTIAL_OBJECT, intArrayOf(handle, offset, max)) { b, o, n -> out.write(b, o, n) }
+        return if (r.ok && out.size() > 0) out.toByteArray() else null
+    }
+
     /** @return jumlah byte yang diterima. */
     fun download(handle: Int, out: OutputStream): Long {
         var total = 0L

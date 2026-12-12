@@ -14,10 +14,12 @@ import android.os.Build
 import android.os.SystemClock
 import android.util.LruCache
 import android.view.ActionMode
+import android.view.GestureDetector
 import android.view.Menu
 import android.view.MenuItem
+import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import android.view.View
-import android.widget.ImageView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AlertDialog
@@ -39,6 +41,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 
 class MainActivity : AppCompatActivity() {
 
@@ -53,6 +56,15 @@ class MainActivity : AppCompatActivity() {
     private var camera: PtpCamera? = null
     private var connecting = false
     private var liveJob: Job? = null
+    private var previewJob: Job? = null
+    private var previewIndex = -1
+    private var zoom = 1f
+    private val previewCache = object : LruCache<Int, Bitmap>(48 * 1024 * 1024) {
+        override fun sizeOf(key: Int, value: Bitmap) = value.byteCount
+    }
+    private val previewBack = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() = closePreview()
+    }
     private val liveBack = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() = stopLiveView()
     }
@@ -94,6 +106,7 @@ class MainActivity : AppCompatActivity() {
         binding.liveClose.setOnClickListener { stopLiveView() }
         binding.liveShoot.setOnClickListener { capture() }
         onBackPressedDispatcher.addCallback(this, liveBack)
+        setupPreview()
 
         val filter = IntentFilter().apply {
             addAction(ACTION_USB_PERMISSION)
@@ -171,6 +184,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun disconnect() {
+        closePreview()
+        previewCache.evictAll()
         closeLiveOverlay(endOnCamera = false)
         actionMode?.finish()
         camera?.let { c -> lifecycleScope.launch(Dispatchers.IO) { runCatching { c.close() } } }
@@ -206,48 +221,142 @@ class MainActivity : AppCompatActivity() {
         val cam = camera ?: return null
         val bmp = withContext(Dispatchers.IO) {
             val bytes = lock.withLock { runCatching { cam.getThumb(item.handle) }.getOrNull() }
-            bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+                ?: return@withContext null
+            val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@withContext null
+            // Orientasi EXIF: dari thumbnail bila ada, kalau tidak dari 64 KB pertama file aslinya.
+            var orientation = ImageUtil.readOrientation(bytes)
+            if (orientation <= 1 && item.type != PhotoType.OTHER) {
+                val head = lock.withLock { runCatching { cam.getPartial(item.handle, 0, 65536) }.getOrNull() }
+                if (head != null) orientation = ImageUtil.readOrientation(head)
+            }
+            ImageUtil.applyOrientation(decoded, orientation, onlyIfLandscape = true)
         }
         if (bmp != null) thumbCache.put(item.handle, bmp)
         return bmp
     }
 
-    private fun preview(item: PhotoItem) {
-        val cam = camera ?: return
-        lifecycleScope.launch {
-            setBusy(true, item.name)
-            val full = if (item.type == PhotoType.JPG) {
-                runCatching {
-                    withContext(Dispatchers.IO) {
-                        val bytes = lock.withLock { cam.downloadBytes(item.handle) }
-                        decodeSampled(bytes, 2048)
-                    }
-                }.getOrNull()
-            } else null
-            setBusy(false)
-            val bmp = full ?: thumbCache.get(item.handle)
-            if (bmp == null) {
-                toast(getString(R.string.no_preview))
-                return@launch
+    // ---------------------------------------------------------------- Penampil foto layar penuh
+
+    private fun setupPreview() {
+        binding.previewClose.setOnClickListener { closePreview() }
+        binding.previewPrev.setOnClickListener { showPreview(previewIndex - 1) }
+        binding.previewNext.setOnClickListener { showPreview(previewIndex + 1) }
+        binding.previewDownload.setOnClickListener {
+            photos.getOrNull(previewIndex)?.let { downloadItems(listOf(it)) }
+        }
+        onBackPressedDispatcher.addCallback(this, previewBack)
+
+        val scaleDetector = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScale(detector: ScaleGestureDetector): Boolean {
+                setZoom(zoom * detector.scaleFactor)
+                return true
             }
-            val iv = ImageView(this@MainActivity).apply {
-                setImageBitmap(bmp)
-                adjustViewBounds = true
+        })
+        val gestures = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: MotionEvent) = true
+
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                setZoom(if (zoom > 1.05f) 1f else 2.5f)
+                return true
             }
-            AlertDialog.Builder(this@MainActivity)
-                .setTitle(item.name)
-                .setView(iv)
-                .setPositiveButton(R.string.close, null)
-                .show()
+
+            override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
+                if (zoom <= 1.05f || e2.pointerCount > 1) return false
+                val iv = binding.previewImage
+                val maxX = iv.width * (zoom - 1) / 2
+                val maxY = iv.height * (zoom - 1) / 2
+                iv.translationX = (iv.translationX - dx).coerceIn(-maxX, maxX)
+                iv.translationY = (iv.translationY - dy).coerceIn(-maxY, maxY)
+                return true
+            }
+
+            override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
+                if (zoom > 1.05f || e1 == null) return false
+                val dx = e2.x - e1.x
+                if (abs(dx) > 150 && abs(vx) > abs(vy)) {
+                    showPreview(previewIndex + if (dx < 0) 1 else -1)
+                    return true
+                }
+                return false
+            }
+        })
+        binding.previewOverlay.setOnTouchListener { _, ev ->
+            scaleDetector.onTouchEvent(ev)
+            gestures.onTouchEvent(ev)
+            true
         }
     }
 
-    private fun decodeSampled(bytes: ByteArray, maxSide: Int): Bitmap? {
-        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
-        var sample = 1
-        while (o.outWidth / sample > maxSide || o.outHeight / sample > maxSide) sample *= 2
-        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+    private fun setZoom(z: Float) {
+        zoom = z.coerceIn(1f, 6f)
+        val iv = binding.previewImage
+        iv.scaleX = zoom
+        iv.scaleY = zoom
+        if (zoom <= 1.01f) {
+            iv.translationX = 0f
+            iv.translationY = 0f
+        }
+    }
+
+    private fun showPreview(index: Int) {
+        val item = photos.getOrNull(index) ?: return
+        val cam = camera ?: return
+        previewIndex = index
+        previewJob?.cancel()
+        setZoom(1f)
+        binding.previewOverlay.visibility = View.VISIBLE
+        previewBack.isEnabled = true
+        binding.previewTitle.text = "${item.name}  (${index + 1}/${photos.size})"
+        binding.previewPrev.isEnabled = index > 0
+        binding.previewNext.isEnabled = index < photos.size - 1
+
+        val cached = previewCache.get(item.handle)
+        if (cached != null) {
+            binding.previewImage.setImageBitmap(cached)
+            return
+        }
+        // Tampilkan thumbnail dulu supaya terasa instan, lalu ganti dengan versi besar.
+        binding.previewImage.setImageBitmap(thumbCache.get(item.handle))
+
+        previewJob = lifecycleScope.launch {
+            setBusy(true, item.name)
+            val result = runCatching { withContext(Dispatchers.IO) { loadPreviewBitmap(cam, item) } }
+            val error = result.exceptionOrNull()
+            if (error is CancellationException) throw error
+            setBusy(false)
+            val bmp = result.getOrNull()
+            if (bmp == null) {
+                toast(error?.message ?: getString(R.string.no_preview))
+                return@launch
+            }
+            previewCache.put(item.handle, bmp)
+            if (previewIndex == index) binding.previewImage.setImageBitmap(bmp)
+        }
+    }
+
+    /** JPG: unduh lalu putar sesuai EXIF. RAW: ambil JPEG pratinjau terbesar di dalam file. */
+    private suspend fun loadPreviewBitmap(cam: PtpCamera, item: PhotoItem): Bitmap? = when (item.type) {
+        PhotoType.JPG, PhotoType.RAW -> {
+            val bytes = lock.withLock { cam.downloadBytes(item.handle) }
+            val bmp = if (item.type == PhotoType.JPG) {
+                ImageUtil.decodeSampled(bytes, 0, bytes.size, PREVIEW_MAX_SIDE)
+            } else {
+                ImageUtil.largestEmbeddedJpeg(bytes, PREVIEW_MAX_SIDE)
+            }
+            bmp?.let { ImageUtil.applyOrientation(it, ImageUtil.readOrientation(bytes)) }
+        }
+        PhotoType.OTHER -> null
+    }
+
+    private fun closePreview() {
+        previewJob?.cancel()
+        previewJob = null
+        previewIndex = -1
+        previewBack.isEnabled = false
+        binding.previewOverlay.visibility = View.GONE
+        binding.previewImage.setImageDrawable(null)
+        setZoom(1f)
+        setBusy(false)
     }
 
     // ---------------------------------------------------------------- Seleksi (termasuk Select All)
@@ -256,7 +365,9 @@ class MainActivity : AppCompatActivity() {
         if (actionMode != null) {
             selection.toggle(item.handle)
             updateActionMode()
-        } else preview(item)
+        } else {
+            showPreview(photos.indexOfFirst { it.handle == item.handle })
+        }
     }
 
     private fun onPhotoLongClick(item: PhotoItem) {
@@ -343,9 +454,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun selectedItems() = photos.filter { selection.isSelected(it.handle) }
 
-    private fun downloadSelected() {
+    private fun downloadSelected() = downloadItems(selectedItems())
+
+    private fun downloadItems(items: List<PhotoItem>) {
         val cam = camera ?: return
-        val items = selectedItems()
         if (items.isEmpty()) return
         lifecycleScope.launch {
             var ok = 0
@@ -539,5 +651,6 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val ACTION_USB_PERMISSION = "app.dslrphoto.USB_PERMISSION"
+        private const val PREVIEW_MAX_SIDE = 2560
     }
 }

@@ -17,6 +17,7 @@ object Ptp {
     const val OP_GET_OBJECT = 0x1009
     const val OP_GET_THUMB = 0x100A
     const val OP_DELETE_OBJECT = 0x100B
+    const val OP_GET_PARTIAL_OBJECT = 0x101B
     const val OP_INITIATE_CAPTURE = 0x100E
 
     // Perintah khusus Nikon (live view)
