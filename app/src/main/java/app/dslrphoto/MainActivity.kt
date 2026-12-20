@@ -88,7 +88,7 @@ class MainActivity : AppCompatActivity() {
             actionMode?.finish()
         }
 
-        override fun onCameraLost() = resetUi()
+        override fun onCameraLost(reason: String) = resetUi(reason)
     }
     private var liveJob: Job? = null
     private var previewJob: Job? = null
@@ -115,7 +115,7 @@ class MainActivity : AppCompatActivity() {
                         connect(device)
                     } else toast(getString(R.string.permission_denied))
                 }
-                UsbManager.ACTION_USB_DEVICE_DETACHED -> disconnect()
+                UsbManager.ACTION_USB_DEVICE_DETACHED -> if (CameraSession.isOurDevice(intent)) disconnect()
             }
         }
     }
@@ -253,6 +253,7 @@ class MainActivity : AppCompatActivity() {
             }.onSuccess { (cam, list) ->
                 camera = cam
                 showPhotos(list)
+                CameraSession.onConnected(device, getString(R.string.reason_no_response))
                 CameraService.start(this@MainActivity) // notifikasi status bar + jalan di latar belakang
             }.onFailure { toast(it.message ?: getString(R.string.error_generic)) }
             connecting = false
@@ -262,16 +263,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Putus kamera; layar dibereskan lewat [CameraSession.Listener.onCameraLost]. */
-    private fun disconnect() = CameraSession.disconnect()
+    private fun disconnect() = CameraSession.disconnect(getString(R.string.reason_detached))
 
-    private fun resetUi() {
+    private fun resetUi(reason: String) {
         closePreview()
         previewCache.evictAll()
         closeLiveOverlay(endOnCamera = false)
         actionMode?.finish()
         thumbCache.evictAll()
         showPhotos(emptyList())
-        toast(getString(R.string.disconnected))
+        toast(getString(R.string.disconnected_reason, reason))
     }
 
     private fun refresh() {

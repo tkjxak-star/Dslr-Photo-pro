@@ -88,6 +88,11 @@ class PtpCamera(private val c: PtpConnection) : Closeable {
         return if (r.ok && out.size() > 0) out.toByteArray() else null
     }
 
+    /** Perintah ringan untuk memastikan kamera masih menjawab; melempar exception bila USB putus. */
+    fun ping() {
+        c.transact(Ptp.OP_GET_STORAGE_IDS)
+    }
+
     /** Sebagian awal file (untuk membaca EXIF tanpa mengunduh seluruh file). */
     fun getPartial(handle: Int, offset: Int, max: Int): ByteArray? {
         if (!supports(Ptp.OP_GET_PARTIAL_OBJECT)) return null

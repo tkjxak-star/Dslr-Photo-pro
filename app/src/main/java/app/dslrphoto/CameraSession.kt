@@ -1,6 +1,10 @@
 package app.dslrphoto
 
 import android.content.Context
+import android.content.Intent
+import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbManager
+import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
 import app.dslrphoto.ptp.PhotoItem
@@ -10,6 +14,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -45,7 +51,56 @@ object CameraSession {
     interface Listener {
         fun onProgress(p: DownloadProgress?)
         fun onDownloadFinished(r: DownloadResult)
-        fun onCameraLost()
+        fun onCameraLost(reason: String)
+    }
+
+    /** Nama perangkat USB kamera yang sedang dipakai (untuk menyaring broadcast "dicabut"). */
+    @Volatile var deviceName: String? = null
+        private set
+
+    private var keepAliveJob: Job? = null
+
+    fun deviceFrom(intent: Intent?): UsbDevice? {
+        if (intent == null) return null
+        return if (Build.VERSION.SDK_INT >= 33) {
+            intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
+        } else {
+            @Suppress("DEPRECATION") intent.getParcelableExtra(UsbManager.EXTRA_DEVICE)
+        }
+    }
+
+    /** True bila broadcast "dicabut" ini memang untuk kamera yang sedang dipakai. */
+    fun isOurDevice(intent: Intent?): Boolean {
+        val d = deviceFrom(intent) ?: return true // tidak ada info: anggap kamera kita
+        val mine = deviceName ?: return true
+        return d.deviceName == mine
+    }
+
+    /**
+     * Dipanggil setelah kamera tersambung. Memeriksa koneksi tiap beberapa detik; bila kamera
+     * tidak menjawab dua kali berturut-turut, sesi diputus dengan alasan yang jelas.
+     */
+    fun onConnected(device: UsbDevice, noResponseReason: String) {
+        deviceName = device.deviceName
+        keepAliveJob?.cancel()
+        keepAliveJob = scope.launch {
+            var failures = 0
+            while (isActive) {
+                delay(KEEPALIVE_MS)
+                val cam = camera ?: break
+                if (isDownloading || !lock.tryLock()) continue // sedang dipakai: pasti masih hidup
+                val alive = try {
+                    withContext(Dispatchers.IO) { runCatching { cam.ping() }.isSuccess }
+                } finally {
+                    lock.unlock()
+                }
+                failures = if (alive) 0 else failures + 1
+                if (failures >= 2) {
+                    disconnect(noResponseReason)
+                    break
+                }
+            }
+        }
     }
 
     /** Unduh [items] di latar belakang. Tidak ikut berhenti bila layar ditutup. */
@@ -95,18 +150,22 @@ object CameraSession {
     }
 
     /** Putus kamera: hentikan unduhan, tutup sesi PTP, matikan notifikasi. Aman dipanggil berulang. */
-    fun disconnect() {
+    fun disconnect(reason: String) {
         val cam = camera ?: return
         camera = null
+        deviceName = null
         photos = emptyList()
+        keepAliveJob?.cancel()
+        keepAliveJob = null
         downloadJob?.cancel()
         downloadJob = null
         progress = null
         // Tunggu transfer yang sedang berjalan selesai (lock), lalu tutup sesi dengan rapi.
         scope.launch(Dispatchers.IO) { lock.withLock { runCatching { cam.close() } } }
         CameraService.instance?.stopSelf()
-        listener?.onCameraLost()
+        listener?.onCameraLost(reason)
     }
 
     private const val WAKE_TIMEOUT_MS = 6 * 60 * 60 * 1000L
+    private const val KEEPALIVE_MS = 8_000L
 }

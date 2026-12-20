@@ -26,7 +26,9 @@ class CameraService : Service() {
 
     private val detachReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            CameraSession.disconnect()
+            // Abaikan pencabutan perangkat USB lain (hub, flashdisk, dll.).
+            if (!CameraSession.isOurDevice(intent)) return
+            CameraSession.disconnect(getString(R.string.reason_detached))
             stopSelf()
         }
     }
@@ -56,7 +58,7 @@ class CameraService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_DISCONNECT) {
-            CameraSession.disconnect()
+            CameraSession.disconnect(getString(R.string.reason_user))
             stopSelf()
         }
         return START_NOT_STICKY

@@ -12,6 +12,10 @@
     <string name="loading">Membaca daftar foto…</string>
     <string name="disconnected">Kamera terputus.</string>
     <string name="camera_info">Info kamera</string>
+    <string name="disconnected_reason">Kamera terputus: %1$s</string>
+    <string name="reason_detached">kabel dicabut atau kamera mati/tidur</string>
+    <string name="reason_user">diputus dari notifikasi</string>
+    <string name="reason_no_response">kamera tidak merespons</string>
     <string name="notif_channel">Koneksi kamera</string>
     <string name="notif_camera">Kamera</string>
     <string name="notif_connected">Terhubung: %1$s · %2$d foto</string>
