@@ -1,10 +1,12 @@
 package app.dslrphoto
 
+import android.Manifest
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.hardware.usb.UsbConstants
@@ -22,6 +24,7 @@ import android.view.ScaleGestureDetector
 import android.view.View
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -50,11 +53,43 @@ class MainActivity : AppCompatActivity() {
     private lateinit var adapter: PhotoAdapter
 
     private val selection = SelectionState<Int>()
-    private val lock = Mutex() // satu operasi USB pada satu waktu
+    // Kamera, kunci USB, dan unduhan hidup di CameraSession supaya tetap jalan di latar belakang.
+    private val lock: Mutex get() = CameraSession.lock
     private val thumbCache = LruCache<Int, Bitmap>(120)
 
-    private var camera: PtpCamera? = null
+    private var camera: PtpCamera?
+        get() = CameraSession.camera
+        set(value) { CameraSession.camera = value }
     private var connecting = false
+
+    private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    private val sessionListener = object : CameraSession.Listener {
+        override fun onProgress(p: CameraSession.DownloadProgress?) {
+            if (p == null) {
+                setBusy(false)
+            } else {
+                setBusy(true, getString(R.string.downloading_progress, p.index, p.total, p.speedMbS, p.ok, p.fail))
+            }
+        }
+
+        override fun onDownloadFinished(r: CameraSession.DownloadResult) {
+            setBusy(false)
+            toast(getString(R.string.download_done, r.ok, r.fail, r.speedMbS))
+            if (r.errors.isNotEmpty()) {
+                val shown = r.errors.take(10).joinToString("\n")
+                val more = if (r.errors.size > 10) "\n… +${r.errors.size - 10}" else ""
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle(getString(R.string.download_failed_title, r.errors.size))
+                    .setMessage(shown + more)
+                    .setPositiveButton(R.string.close, null)
+                    .show()
+            }
+            actionMode?.finish()
+        }
+
+        override fun onCameraLost() = resetUi()
+    }
     private var liveJob: Job? = null
     private var previewJob: Job? = null
     private var previewIndex = -1
@@ -111,14 +146,29 @@ class MainActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, liveBack)
         setupPreview()
 
+        CameraSession.listener = sessionListener
+        CameraSession.progress?.let { sessionListener.onProgress(it) }
+        requestNotificationPermission()
+
         val filter = IntentFilter().apply {
             addAction(ACTION_USB_PERMISSION)
             addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
         }
         ContextCompat.registerReceiver(this, usbReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
 
+        // Layar dibuat ulang saat kamera masih terhubung di latar belakang: tampilkan lagi daftarnya.
+        if (camera != null) showPhotos(CameraSession.photos)
         updateEmpty()
         (usbDevice(intent) ?: findCamera())?.let(::requestAccess)
+    }
+
+    private fun requestNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -128,7 +178,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         unregisterReceiver(usbReceiver)
-        camera?.close()
+        // Kamera sengaja TIDAK ditutup di sini: koneksi dan unduhan lanjut di latar belakang (CameraService).
+        if (CameraSession.listener === sessionListener) CameraSession.listener = null
         super.onDestroy()
     }
 
@@ -202,6 +253,7 @@ class MainActivity : AppCompatActivity() {
             }.onSuccess { (cam, list) ->
                 camera = cam
                 showPhotos(list)
+                CameraService.start(this@MainActivity) // notifikasi status bar + jalan di latar belakang
             }.onFailure { toast(it.message ?: getString(R.string.error_generic)) }
             connecting = false
             setBusy(false)
@@ -209,13 +261,14 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun disconnect() {
+    /** Putus kamera; layar dibereskan lewat [CameraSession.Listener.onCameraLost]. */
+    private fun disconnect() = CameraSession.disconnect()
+
+    private fun resetUi() {
         closePreview()
         previewCache.evictAll()
         closeLiveOverlay(endOnCamera = false)
         actionMode?.finish()
-        camera?.let { c -> lifecycleScope.launch(Dispatchers.IO) { runCatching { c.close() } } }
-        camera = null
         thumbCache.evictAll()
         showPhotos(emptyList())
         toast(getString(R.string.disconnected))
@@ -234,6 +287,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showPhotos(list: List<PhotoItem>) {
         photos = list
+        CameraSession.photos = list
         selection.retainOnly(list.map { it.handle })
         adapter.submitList(list)
         updateEmpty()
@@ -482,41 +536,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun downloadSelected() = downloadItems(selectedItems())
 
+    /** Unduhan berjalan di CameraSession (latar belakang), bukan di layar ini. */
     private fun downloadItems(items: List<PhotoItem>) {
-        val cam = camera ?: return
-        if (items.isEmpty()) return
-        lifecycleScope.launch {
-            var ok = 0
-            var fail = 0
-            var totalBytes = 0L
-            val errors = ArrayList<String>()
-            val start = SystemClock.elapsedRealtime()
-            for ((i, item) in items.withIndex()) {
-                val secs = (SystemClock.elapsedRealtime() - start) / 1000.0
-                val speed = if (secs > 1) totalBytes / 1_048_576.0 / secs else 0.0
-                setBusy(true, getString(R.string.downloading_progress, i + 1, items.size, speed, ok, fail))
-                val r = runCatching {
-                    withContext(Dispatchers.IO) { lock.withLock { Downloader.save(this@MainActivity, cam, item) } }
-                }
-                r.exceptionOrNull()?.let { if (it is CancellationException) throw it }
-                r.onSuccess { totalBytes += it }
-                r.onFailure { errors += "${item.name} — ${it.message ?: it.javaClass.simpleName}" }
-                if (r.isSuccess) ok++ else fail++
-            }
-            setBusy(false)
-            val secs = maxOf((SystemClock.elapsedRealtime() - start) / 1000.0, 0.001)
-            toast(getString(R.string.download_done, ok, fail, totalBytes / 1_048_576.0 / secs))
-            if (errors.isNotEmpty()) {
-                val shown = errors.take(10).joinToString("\n")
-                val more = if (errors.size > 10) "\n… +${errors.size - 10}" else ""
-                AlertDialog.Builder(this@MainActivity)
-                    .setTitle(getString(R.string.download_failed_title, errors.size))
-                    .setMessage(shown + more)
-                    .setPositiveButton(R.string.close, null)
-                    .show()
-            }
-            actionMode?.finish()
-        }
+        if (camera == null || items.isEmpty()) return
+        if (CameraSession.isDownloading) return toast(getString(R.string.download_running))
+        CameraSession.startDownload(applicationContext, items)
     }
 
     private fun confirmDelete() {
